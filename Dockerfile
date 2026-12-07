@@ -23,30 +23,26 @@ RUN mkdir -p $ORACLE_HOME && \
     chown -R oracle:oinstall /u01/app && \
     chmod -R 775 /u01/app
 
-# Copy Oracle installer zip and response file
-COPY V982063-01-Database.zip /u01/app/oracle/
-COPY db_install.rsp /u01/app/oracle/db_install.rsp
-
-# Change ownership to Oracle user
-RUN chown -R oracle:oinstall /u01/app
+# Copy response file
+COPY --chown=oracle:oinstall db_install.rsp /u01/app/oracle/db_install.rsp
 
 # Switch to Oracle user
 USER oracle
 
-# Unzip Oracle Database installer
-RUN unzip /u01/app/oracle/V982063-01-Database.zip -d $ORACLE_HOME
+# Unzip Oracle Database installer; bind mount keeps the 3 GB zip out of image layers
+RUN --mount=type=bind,source=V982063-01-Database.zip,target=/tmp/db.zip \
+    unzip -q /tmp/db.zip -d $ORACLE_HOME
 
 WORKDIR $ORACLE_HOME
 # RUN ./runInstaller -silent -responseFile /u01/app/oracle/db_install.rsp -ignorePrereq -waitforcompletion
-RUN ./runInstaller -silent -responseFile /u01/app/oracle/db_install.rsp -ignorePrereq -waitforcompletion &> install.log & \
-    INSTALL_PID=$! && \
-    tail -f install.log | while ! grep -q "execute the following script(s)"; do sleep 5; done
+# Exit code 6 = installed, root scripts pending (expected). Fail on anything else.
+RUN ./runInstaller -silent -responseFile /u01/app/oracle/db_install.rsp -ignorePrereq -waitforcompletion; \
+    rc=$?; [ $rc -eq 0 ] || [ $rc -eq 6 ] || exit $rc
 
 # Switch back to root to execute the required scripts
 USER root
 RUN /u01/app/oraInventory/orainstRoot.sh && \
-    /u01/app/oracle/product/19c/db_1/root.sh && \
-    wait $INSTALL_PID
+    /u01/app/oracle/product/19c/db_1/root.sh
 
 
 # Copy startup script
